@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sorteo · Hotel Gobernador</title>
+<link rel="icon" href="fondo.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root { --beige:#F3ECDF; --beige2:#E8DDC9; --line:#D6C8AE; --ink:#151515; --muted:#6B6457; }
+  * { box-sizing:border-box; }
+  body { margin:0; min-height:100vh; background:var(--beige); color:var(--ink); font:15px/1.5 Inter,system-ui,sans-serif; }
+  body::before { content:""; position:fixed; inset:0; background:url(fondo.png) no-repeat right -120px bottom -120px / 560px; opacity:.55; pointer-events:none; z-index:-1; }
+  header { text-align:center; padding:48px 20px 8px; }
+  header img { width:260px; max-width:70%; }
+  main { max-width:760px; margin:0 auto; padding:16px 20px 64px; }
+  h1 { font:600 clamp(34px,6vw,52px)/1.1 "Cormorant Garamond",serif; text-align:center; margin:24px 0 6px; letter-spacing:.5px; }
+  .sub { text-align:center; color:var(--muted); margin:0 0 36px; }
+  .card { background:rgba(255,255,255,.45); border:1px solid var(--line); border-radius:4px; padding:28px; }
+  label { display:block; font-size:12px; letter-spacing:1.5px; text-transform:uppercase; color:var(--muted); margin:0 0 8px; }
+  input, textarea { width:100%; font:inherit; color:var(--ink); background:#FBF8F2; border:1px solid var(--line); border-radius:3px; padding:12px 14px; }
+  input:focus, textarea:focus { outline:2px solid var(--ink); outline-offset:-1px; }
+  textarea { min-height:220px; resize:vertical; }
+  .row { display:grid; grid-template-columns:1fr 1fr; gap:18px; margin-top:20px; }
+  .hint { font-size:13px; color:var(--muted); margin-top:6px; }
+  button, .btn { display:inline-block; font:500 14px Inter,sans-serif; letter-spacing:1.5px; text-transform:uppercase; background:var(--ink); color:var(--beige); border:1px solid var(--ink); border-radius:3px; padding:14px 28px; cursor:pointer; text-decoration:none; }
+  button.ghost { background:transparent; color:var(--ink); }
+  button:disabled { opacity:.4; cursor:default; }
+  .actions { display:flex; gap:12px; flex-wrap:wrap; justify-content:center; margin-top:28px; }
+  .err { color:#8A1F1F; text-align:center; margin-top:14px; min-height:1em; }
+  #drum { text-align:center; font:600 clamp(30px,7vw,60px)/1.2 "Cormorant Garamond",serif; min-height:2.6em; display:flex; align-items:center; justify-content:center; }
+  table { width:100%; border-collapse:collapse; margin-top:18px; }
+  td { padding:12px 8px; border-bottom:1px solid var(--line); }
+  td.n { width:80px; font:600 26px "Cormorant Garamond",serif; text-align:center; }
+  tr { animation:in .4s both; }
+  @keyframes in { from { opacity:0; transform:translateY(6px); } }
+  .meta { text-align:center; color:var(--muted); font-size:13px; margin-top:20px; }
+  .hide { display:none !important; }
+  footer { text-align:center; color:var(--muted); font-size:12px; letter-spacing:1px; padding-bottom:32px; }
+  @media (max-width:560px) { .row { grid-template-columns:1fr; } .card { padding:20px; } }
+  @media print { body::before, .actions, #search, footer { display:none; } }
+</style>
+</head>
+<body>
+<header><img src="logo.png" alt="Hotel Gobernador"></header>
+<main>
+
+  <!-- Configuración (empresa) -->
+  <section id="setup">
+    <h1>Sorteo de colaboradores</h1>
+    <p class="sub">Carga la plantilla, define el límite y realiza el sorteo.</p>
+    <div class="card">
+      <label for="names">Plantilla de empleados · un nombre por renglón</label>
+      <textarea id="names" placeholder="Pega aquí la columna de nombres desde Excel&#10;o carga un archivo .txt / .csv"></textarea>
+      <div class="hint">Archivo: <input type="file" id="file" accept=".txt,.csv" style="width:auto;border:0;background:none;padding:4px 0"> <span id="count"></span></div>
+      <div class="row">
+        <div>
+          <label for="title">Nombre del sorteo</label>
+          <input id="title" value="Sorteo de fin de año">
+        </div>
+        <div>
+          <label for="limit">Límite de números</label>
+          <input id="limit" type="number" min="1" placeholder="Todos">
+          <div class="hint">Se asignan del 1 al límite. Vacío = todos.</div>
+        </div>
+      </div>
+    </div>
+    <div class="actions"><button id="go">Realizar sorteo</button></div>
+    <div class="err" id="err"></div>
+  </section>
+
+  <!-- Animación -->
+  <section id="rolling" class="hide"><div id="drum"></div></section>
+
+  <!-- Resultado (público) -->
+  <section id="result" class="hide">
+    <h1 id="rTitle"></h1>
+    <p class="sub" id="rSub"></p>
+    <input id="search" placeholder="Busca tu nombre…">
+    <table><tbody id="list"></tbody></table>
+    <p class="meta" id="rMeta"></p>
+    <div class="actions" id="adminActions">
+      <button id="copy">Copiar link público</button>
+      <button class="ghost" onclick="print()">Imprimir</button>
+      <button class="ghost" id="again">Nuevo sorteo</button>
+    </div>
+  </section>
+
+</main>
+<footer>HOTEL GOBERNADOR</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const readNames = () => [...new Set($('names').value.split(/\r?\n/).map(s => s.split(/[,;\t]/)[0].trim()).filter(Boolean))];
+
+// Fisher–Yates con crypto (aleatorio criptográfico, no Math.random)
+function shuffle(a) {
+  a = a.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const r = new Uint32Array(1); crypto.getRandomValues(r);
+    const j = r[0] % (i + 1); // ponytail: sesgo de módulo despreciable (<1e-6) para listas de miles
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// Resultado → link: JSON comprimido en el #hash (nunca se envía a ningún servidor)
+const b64u = b => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+const unb64u = s => Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')), c => c.charCodeAt(0));
+async function pack(o) {
+  const s = new Blob([JSON.stringify(o)]).stream().pipeThrough(new CompressionStream('deflate-raw'));
+  return b64u(await new Response(s).arrayBuffer());
+}
+async function unpack(s) {
+  const st = new Blob([unb64u(s)]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+  return JSON.parse(await new Response(st).text());
+}
+
+$('file').onchange = async e => { const f = e.target.files[0]; if (f) { $('names').value = await f.text(); upd(); } };
+const upd = () => { const n = readNames().length; $('count').textContent = n ? `· ${n} nombres` : ''; };
+$('names').oninput = upd;
+
+$('go').onclick = async () => {
+  const names = readNames(), lim = parseInt($('limit').value) || names.length;
+  $('err').textContent = '';
+  if (names.length < 2) return $('err').textContent = 'Agrega al menos 2 nombres.';
+  if (lim < 1) return $('err').textContent = 'El límite debe ser mayor a 0.';
+  const picked = shuffle(names).slice(0, Math.min(lim, names.length));
+  const data = { t: $('title').value.trim() || 'Sorteo', d: new Date().toISOString(), total: names.length, w: picked };
+
+  // tómbola
+  $('setup').classList.add('hide'); $('rolling').classList.remove('hide');
+  const end = Date.now() + 2500;
+  await new Promise(ok => (function tick() {
+    $('drum').textContent = names[Math.floor(Math.random() * names.length)]; // solo visual
+    Date.now() < end ? setTimeout(tick, 70) : ok();
+  })());
+  $('rolling').classList.add('hide');
+
+  history.replaceState(null, '', '#' + await pack(data));
+  show(data, true);
+};
+
+function show(d, admin) {
+  $('rTitle').textContent = d.t;
+  $('rSub').textContent = `${d.w.length} números asignados de ${d.total} participantes`;
+  $('rMeta').textContent = 'Sorteo realizado el ' + new Date(d.d).toLocaleString('es-MX', { dateStyle:'long', timeStyle:'short' });
+  $('list').replaceChildren(...d.w.map((name, i) => {
+    const tr = document.createElement('tr');
+    tr.style.animationDelay = Math.min(i * 30, 1500) + 'ms';
+    tr.innerHTML = `<td class="n">${i + 1}</td><td></td>`;
+    tr.lastChild.textContent = name; // textContent: evita inyección de HTML desde el link
+    return tr;
+  }));
+  $('adminActions').classList.toggle('hide', !admin);
+  $('result').classList.remove('hide');
+}
+
+$('search').oninput = e => {
+  const q = e.target.value.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '');
+  for (const tr of $('list').rows)
+    tr.hidden = !tr.cells[1].textContent.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').includes(q);
+};
+$('copy').onclick = async () => { await navigator.clipboard.writeText(location.href); $('copy').textContent = '¡Link copiado!'; setTimeout(() => $('copy').textContent = 'Copiar link público', 2000); };
+$('again').onclick = () => { history.replaceState(null, '', location.pathname); $('result').classList.add('hide'); $('setup').classList.remove('hide'); };
+
+// Al abrir un link con resultado → vista pública de solo lectura
+if (location.hash.length > 1)
+  unpack(location.hash.slice(1)).then(d => { $('setup').classList.add('hide'); show(d, false); })
+    .catch(() => $('err').textContent = 'El link del sorteo no es válido.');
+</script>
+</body>
+</html>
