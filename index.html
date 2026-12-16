@@ -98,6 +98,24 @@
   .meta { text-align:center; color:var(--muted); font-size:12.5px; letter-spacing:1px; margin-top:34px; }
   .empty { text-align:center; font:italic 18px var(--serif); color:var(--muted); padding:24px; }
 
+  /* Selector de modo */
+  .mode { display:grid; grid-template-columns:1fr 1fr; border:1px solid var(--line); }
+  .mode input { position:absolute; opacity:0; }
+  .mode label { display:block; margin:0; padding:16px 18px; cursor:pointer; text-align:center; color:var(--ink); transition:background .5s var(--ease), color .5s var(--ease); }
+  .mode label + input + label { border-left:1px solid var(--line); }
+  .mode label small { display:block; margin-top:4px; font:italic 400 15px var(--serif); letter-spacing:0; text-transform:none; color:var(--muted); transition:color .5s; }
+  .mode input:checked + label { background:var(--ink); color:var(--beige); }
+  .mode input:checked + label small { color:var(--gold); }
+  .mode input:focus-visible + label { outline:2px solid var(--ink); outline-offset:2px; }
+
+  /* Escenario "uno por uno" */
+  .stage { position:relative; text-align:center; padding:38px 24px 42px; margin:0 0 44px; border:1px solid var(--line); }
+  .stage::before { content:""; position:absolute; inset:7px; border:1px solid var(--line); pointer-events:none; }
+  .stage .num { font:500 clamp(64px,12vw,110px)/1 var(--serif); margin:10px 0 4px; }
+  .stage .who { font:italic 400 clamp(22px,4vw,30px) var(--serif); min-height:1.3em; margin-bottom:26px; color:#4A4238; }
+  .stage .num, .stage .who { animation:rise .9s var(--ease) both; }
+  #wonN { font:500 clamp(80px,14vw,150px)/1 var(--serif); color:var(--gold); }
+
   .hide { display:none !important; }
   footer { text-align:center; padding:28px 24px 44px; color:var(--muted); font-size:10.5px; letter-spacing:4px; text-transform:uppercase; }
   footer::before { content:""; display:block; width:40px; height:1px; background:var(--gold); margin:0 auto 18px; }
@@ -144,6 +162,13 @@
           <div class="hint">Del 1 al límite. Vacío = todos.</div>
         </div>
       </div>
+      <div class="field" style="margin:4px 0 0">
+        <label>Modo de asignación</label>
+        <div class="mode">
+          <input type="radio" name="mode" id="mAll" value="all" checked><label for="mAll">Todos a la vez<small>Un solo sorteo</small></label>
+          <input type="radio" name="mode" id="mOne" value="one"><label for="mOne">Uno por uno<small>Número por número, en vivo</small></label>
+        </div>
+      </div>
     </div>
     <div class="actions reveal d4"><button id="go"><span>Realizar sorteo</span></button></div>
     <div class="err" id="err"></div>
@@ -154,6 +179,12 @@
     <div class="eyebrow reveal">Resultados oficiales</div>
     <h1 class="reveal d1" id="rTitle"></h1>
     <p class="sub reveal d2" id="rSub"></p>
+    <div class="stage reveal d3 hide" id="stage">
+      <div class="eyebrow" id="stageLbl">Listos para comenzar</div>
+      <div class="num" id="stageN">—</div>
+      <div class="who" id="stageWho"></div>
+      <button id="next"><span>Sacar número 1</span></button>
+    </div>
     <div class="search reveal d3"><input id="search" placeholder="Busca tu nombre" autocomplete="off"></div>
     <ol id="list"></ol>
     <p class="empty hide" id="empty">Ningún nombre coincide con la búsqueda.</p>
@@ -168,7 +199,8 @@
 
 <!-- Tómbola -->
 <div id="rolling" class="hide">
-  <div class="eyebrow">Sorteando</div>
+  <div class="eyebrow" id="rollLbl">Sorteando</div>
+  <div id="wonN" class="hide"></div>
   <div id="drum"></div>
   <div class="bar"></div>
 </div>
@@ -208,41 +240,95 @@ const upd = () => { const n = readNames().length; $('count').textContent = n ? `
 $('names').oninput = upd;
 $('file').onchange = async e => { const f = e.target.files[0]; if (f) { $('names').value = await f.text(); upd(); } };
 
+let data, oneMode = false, queue = []; // queue: orden ya sorteado pero aún no revelado (solo en memoria, nunca en el link)
+const wait = ms => new Promise(ok => setTimeout(ok, ms));
+const save = async () => history.replaceState(null, '', '#' + await pack(data));
+addEventListener('beforeunload', e => { if (queue.length) e.preventDefault(); }); // avisa antes de perder un sorteo en curso
+
+// tómbola: nombres que desaceleran (solo visual; el resultado ya está decidido por shuffle)
+async function roll(pool, dur) {
+  $('rollLbl').textContent = 'Sorteando'; $('wonN').classList.add('hide');
+  $('rolling').classList.remove('hide');
+  const start = Date.now();
+  await new Promise(ok => (function tick() {
+    const p = (Date.now() - start) / dur;
+    $('drum').textContent = pool[Math.floor(Math.random() * pool.length)];
+    p < 1 ? setTimeout(tick, 50 + p * p * 220) : ok();
+  })());
+}
+const closeRoll = () => $('rolling').animate([{ opacity:1 }, { opacity:0 }], { duration:600, easing:'ease-out' }).onfinish = () => $('rolling').classList.add('hide');
+
 $('go').onclick = async () => {
   const names = readNames(), lim = parseInt($('limit').value) || names.length;
   $('err').textContent = '';
   if (names.length < 2) return $('err').textContent = 'Agrega al menos dos nombres.';
   if (lim < 1) return $('err').textContent = 'El límite debe ser mayor a cero.';
   const picked = shuffle(names).slice(0, Math.min(lim, names.length));
-  const data = { t: $('title').value.trim() || 'Sorteo', d: new Date().toISOString(), total: names.length, w: picked };
+  data = { t: $('title').value.trim() || 'Sorteo', d: new Date().toISOString(), total: names.length, n: picked.length, w: [] };
 
-  // tómbola: nombres que desaceleran
-  $('rolling').classList.remove('hide');
-  const start = Date.now(), dur = 2500;
-  await new Promise(ok => (function tick() {
-    const p = (Date.now() - start) / dur;
-    $('drum').textContent = names[Math.floor(Math.random() * names.length)]; // solo visual
-    p < 1 ? setTimeout(tick, 50 + p * p * 220) : ok();
-  })());
-
-  history.replaceState(null, '', '#' + await pack(data));
+  oneMode = $('mOne').checked;
+  if (oneMode) queue = picked;
+  else { await roll(names, 2500); data.w = picked; }
+  await save();
   $('setup').classList.add('hide');
   show(data, true);
   scrollTo(0, 0);
-  $('rolling').animate([{ opacity:1 }, { opacity:0 }], { duration:600, easing:'ease-out' }).onfinish = () => $('rolling').classList.add('hide');
+  if (!queue.length) closeRoll();
 };
 
+$('next').onclick = async () => {
+  if (!queue.length) return;
+  $('next').disabled = true;
+  await roll(queue, 1800);
+  const name = queue.shift(), k = data.w.push(name);
+  // revelación en la pantalla negra
+  $('rollLbl').textContent = 'Número';
+  $('wonN').textContent = k; $('wonN').classList.remove('hide');
+  $('drum').textContent = name;
+  $('wonN').animate([{ opacity:0, transform:'scale(.85)' }, { opacity:1, transform:'none' }], { duration:700, easing:'cubic-bezier(.2,.7,.15,1)' });
+  await save();
+  await wait(2200);
+  closeRoll();
+  $('list').append(row(name, k - 1, 0.2));
+  header(data);
+  stage(true);
+  $('next').disabled = false;
+};
+
+function row(name, i, delay) {
+  const li = document.createElement('li');
+  li.style.animationDelay = delay + 's';
+  li.innerHTML = `<b>${i + 1}</b><span></span>`;
+  li.lastChild.textContent = name; // textContent: evita inyección de HTML desde el link
+  return li;
+}
+
+function header(d) {
+  const n = d.n || d.w.length; // links viejos no traen n
+  $('rSub').textContent = d.w.length < n
+    ? `${d.w.length} de ${n} números asignados · ${d.total} participantes`
+    : `${d.w.length} números asignados entre ${d.total} participantes`;
+}
+
+function stage(admin) {
+  const n = data.n, k = data.w.length, live = admin && oneMode;
+  $('stage').classList.toggle('hide', !live);
+  if (!live) return;
+  $('stageLbl').textContent = k ? (queue.length ? 'Último número' : 'Sorteo completo') : 'Listos para comenzar';
+  $('stageN').textContent = k || '—';
+  $('stageWho').textContent = k ? data.w[k - 1] : `${n} números por asignar`;
+  for (const el of [$('stageN'), $('stageWho')]) { el.style.animation = 'none'; el.offsetWidth; el.style.animation = ''; } // reinicia animación
+  $('next').classList.toggle('hide', !queue.length);
+  $('next').firstChild.textContent = `Sacar número ${k + 1}`;
+}
+
 function show(d, admin) {
+  data = d;
   $('rTitle').textContent = d.t;
-  $('rSub').textContent = `${d.w.length} números asignados entre ${d.total} participantes`;
+  header(d);
   $('rMeta').textContent = 'Sorteo realizado el ' + new Date(d.d).toLocaleString('es-MX', { dateStyle:'long', timeStyle:'short' });
-  $('list').replaceChildren(...d.w.map((name, i) => {
-    const li = document.createElement('li');
-    li.style.animationDelay = (0.5 + Math.min(i * 0.04, 1.6)) + 's';
-    li.innerHTML = `<b>${i + 1}</b><span></span>`;
-    li.lastChild.textContent = name; // textContent: evita inyección de HTML desde el link
-    return li;
-  }));
+  $('list').replaceChildren(...d.w.map((name, i) => row(name, i, 0.5 + Math.min(i * 0.04, 1.6))));
+  stage(admin);
   $('adminActions').classList.toggle('hide', !admin);
   $('result').classList.remove('hide');
 }
@@ -259,7 +345,9 @@ $('copy').onclick = async () => {
   await navigator.clipboard.writeText(location.href);
   const s = $('copy').firstChild; s.textContent = 'Link copiado ✓'; setTimeout(() => s.textContent = 'Copiar link público', 2200);
 };
-$('again').onclick = () => { history.replaceState(null, '', location.pathname); $('result').classList.add('hide'); $('setup').classList.remove('hide'); };
+$('again').onclick = () => {
+  if (queue.length && !confirm('El sorteo uno por uno no ha terminado. ¿Descartarlo?')) return;
+  queue = []; oneMode = false; history.replaceState(null, '', location.pathname); $('result').classList.add('hide'); $('setup').classList.remove('hide'); };
 
 // Al abrir un link con resultado → vista pública de solo lectura
 if (location.hash.length > 1) {
